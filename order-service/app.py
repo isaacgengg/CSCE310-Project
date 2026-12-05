@@ -1,8 +1,11 @@
 """Order service: orders, bills, and payment status, backed by MySQL."""
 import html
 import os
+import smtplib
+import threading
 from collections import defaultdict
 from decimal import Decimal
+from email.message import EmailMessage
 from functools import wraps
 from pathlib import Path
 from string import Template
@@ -16,6 +19,12 @@ USER_SERVICE = os.environ.get("USER_SERVICE_URL", "http://127.0.0.1:8001")
 BOOK_SERVICE = os.environ.get("BOOK_SERVICE_URL", "http://127.0.0.1:8002")
 INTERNAL_KEY = os.environ.get("INTERNAL_KEY", "dev-internal-key")
 BILLS_DIR = Path(os.environ.get("BILLS_DIR", Path(__file__).parent / "bills"))
+# Defaults point at the Mailpit container from docker-compose. Set SMTP_HOST="" to turn email off.
+SMTP_HOST = os.environ.get("SMTP_HOST", "127.0.0.1")
+SMTP_PORT = int(os.environ.get("SMTP_PORT", 1025))
+SMTP_USER = os.environ.get("SMTP_USER", "")
+SMTP_PASSWORD = os.environ.get("SMTP_PASSWORD", "")
+SMTP_FROM = os.environ.get("SMTP_FROM", "Online Bookstore <orders@bookstore.local>")
 app = Flask(__name__)
 
 
@@ -146,6 +155,31 @@ def save_bill(order):
     return path
 
 
+def email_bill(order, bill_html):
+    """FR10: mail the bill to the customer. Runs in the background so a slow mail server can't delay checkout."""
+    if not SMTP_HOST:
+        return
+    msg = EmailMessage()
+    msg["Subject"] = f"Your Online Bookstore bill (order #{order['id']})"
+    msg["From"] = SMTP_FROM
+    msg["To"] = order["email"]
+    msg.set_content(f"Thanks for your order #{order['id']}. Total due: ${order['total']:.2f}. "
+                    "Your bill is attached as HTML.")
+    msg.add_alternative(bill_html, subtype="html")
+
+    def send():
+        try:
+            with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=10) as smtp:
+                if SMTP_USER:  # real providers (e.g. Gmail on 587) need TLS + login; Mailpit needs neither
+                    smtp.starttls()
+                    smtp.login(SMTP_USER, SMTP_PASSWORD)
+                smtp.send_message(msg)
+        except Exception as e:  # the order is already placed; a failed email must not undo it
+            app.logger.warning("could not email bill for order %s: %s", order["id"], e)
+
+    threading.Thread(target=send, daemon=True).start()
+
+
 # ---------- customer endpoints ----------
 
 @app.post("/orders")
@@ -186,7 +220,9 @@ def create_order():
         raise
 
     order = load_order(order_id)
-    order["bill_file"] = str(save_bill(order))
+    path = save_bill(order)
+    email_bill(order, path.read_text(encoding="utf-8"))
+    order["bill_file"] = str(path)
     return jsonify(order), 201
 
 
