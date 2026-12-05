@@ -1,6 +1,7 @@
 """Book service: catalog search and book management, backed by MongoDB."""
 import os
 import re
+from datetime import datetime, timezone
 from functools import wraps
 
 import requests
@@ -38,7 +39,8 @@ SEED_BOOKS = [
 ]
 
 
-def seed():
+def setup():
+    db.reviews.create_index([("book_id", 1), ("user_id", 1)], unique=True)
     if db.books.estimated_document_count() == 0:
         db.books.insert_many(
             {"title": t, "author": a, "price": p, "copies": c} for t, a, p, c in SEED_BOOKS
@@ -88,9 +90,20 @@ def oid(book_id):
         raise NotFound("book not found")
 
 
-def book_json(b):
+def ratings_for(ids):
+    """Average rating and review count per book id, in one query."""
+    rows = db.reviews.aggregate([
+        {"$match": {"book_id": {"$in": ids}}},
+        {"$group": {"_id": "$book_id", "avg": {"$avg": "$rating"}, "count": {"$sum": 1}}},
+    ])
+    return {r["_id"]: r for r in rows}
+
+
+def book_json(b, ratings):
+    r = ratings.get(b["_id"])
     return {"id": str(b["_id"]), "title": b["title"], "author": b["author"],
-            "price": b["price"], "copies": b["copies"]}
+            "price": b["price"], "copies": b["copies"],
+            "rating": round(r["avg"], 1) if r else None, "review_count": r["count"] if r else 0}
 
 
 # ---------- endpoints ----------
@@ -105,7 +118,9 @@ def search():
         pattern = {"$regex": re.escape(q), "$options": "i"}
         query = {"$or": [{"title": pattern}, {"author": pattern}]}
     # ponytail: regex scan is fine for a classroom catalog; add a text index if it grows to 100k+ books.
-    return jsonify([book_json(b) for b in db.books.find(query).sort("title", 1).limit(500)])
+    books = list(db.books.find(query).sort("title", 1).limit(500))
+    ratings = ratings_for([b["_id"] for b in books])
+    return jsonify([book_json(b, ratings) for b in books])
 
 
 @app.get("/books/<book_id>")
@@ -114,7 +129,13 @@ def get_book(book_id):
     b = db.books.find_one({"_id": oid(book_id)})
     if not b:
         raise NotFound("book not found")
-    return jsonify(book_json(b))
+    out = book_json(b, ratings_for([b["_id"]]))
+    out["reviews"] = [
+        {"username": r["username"], "rating": r["rating"], "comment": r["comment"],
+         "created_at": r["created_at"].isoformat()}
+        for r in db.reviews.find({"book_id": b["_id"]}).sort("created_at", -1)
+    ]
+    return jsonify(out)
 
 
 BOOK_FIELDS = {"title": str, "author": str, "price": (int, float), "copies": int}
@@ -149,7 +170,7 @@ def add_book():
     """FR14: add a new title."""
     book = parse_book(body(), partial=False)
     book["_id"] = db.books.insert_one(book).inserted_id
-    return jsonify(book_json(book)), 201
+    return jsonify(book_json(book, {})), 201
 
 
 @app.put("/books/<book_id>")
@@ -160,9 +181,28 @@ def update_book(book_id):
     b = db.books.find_one_and_update({"_id": oid(book_id)}, {"$set": changes}, return_document=True)
     if not b:
         raise NotFound("book not found")
-    return jsonify(book_json(b))
+    return jsonify(book_json(b, ratings_for([b["_id"]])))
+
+
+@app.post("/books/<book_id>/reviews")
+@require("customer")
+def add_review(book_id):
+    """Extra credit: a customer rates a book 1-5 with an optional comment. Re-reviewing replaces the old one."""
+    data = body()
+    rating, comment = data.get("rating"), data.get("comment", "")
+    if isinstance(rating, bool) or not isinstance(rating, int) or not 1 <= rating <= 5:
+        raise BadRequest("rating must be a whole number from 1 to 5")
+    if not isinstance(comment, str) or len(comment) > 1000:
+        raise BadRequest("comment must be text up to 1000 characters")
+    _id = oid(book_id)
+    if not db.books.count_documents({"_id": _id}, limit=1):
+        raise NotFound("book not found")
+    review = {"book_id": _id, "user_id": g.user["user_id"], "username": g.user["username"],
+              "rating": rating, "comment": comment.strip(), "created_at": datetime.now(timezone.utc)}
+    db.reviews.replace_one({"book_id": _id, "user_id": g.user["user_id"]}, review, upsert=True)
+    return jsonify(rating=rating, comment=review["comment"]), 201
 
 
 if __name__ == "__main__":
-    seed()
+    setup()
     app.run(host="127.0.0.1", port=int(os.environ.get("PORT", 8002)))
