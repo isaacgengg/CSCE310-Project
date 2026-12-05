@@ -69,3 +69,34 @@ Seeds 20 books into MongoDB on first start. Every endpoint needs `Authorization:
 | POST | `/internal/reserve`, `/internal/release` | `X-Internal-Key` | Stock changes, called only by the order service |
 
 Environment: `MONGO_URL`, `USER_SERVICE_URL`, `INTERNAL_KEY` (must match the order service), `PORT`.
+
+### Order service (Flask, port 8003)
+
+```bash
+.venv/bin/python order-service/app.py
+```
+
+| Method | Path | Role | Purpose |
+|---|---|---|---|
+| POST | `/orders` | customer | `{items: [{book_id, qty}]}` → order + bill; stock reserved atomically |
+| GET | `/orders/mine` | customer | Your order history |
+| GET | `/orders/<id>/bill` | owner or manager | Bill as HTML |
+| GET | `/orders?status=` | manager | All orders, optionally `Pending` / `Paid` |
+| PUT | `/orders/<id>/status` | manager | `{status: "Paid"}` |
+| GET | `/reports/sales?from=&to=` | manager | Orders, revenue and paid revenue for a date range |
+| GET | `/reports/bestsellers?from=&to=&limit=` | manager | Books ranked by copies sold |
+
+Bills are saved to `order-service/bills/order_<id>.html` and rewritten when the payment status changes.
+They're also emailed to the customer. By default mail goes to the **Mailpit** container, so you can read it at
+<http://localhost:8025>. For real email, set `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD` and `SMTP_FROM`
+(for example Gmail: `smtp.gmail.com`, `587`, plus an app password). Set `SMTP_HOST=""` to turn email off.
+
+Environment: `MYSQL_HOST`, `MYSQL_PORT`, `MYSQL_USER`, `MYSQL_PASSWORD`, `USER_SERVICE_URL`, `BOOK_SERVICE_URL`, `INTERNAL_KEY`, `BILLS_DIR`, `PORT`.
+
+### Smoke test
+
+With all three services running:
+
+```bash
+.venv/bin/python test_flow.py
+```
