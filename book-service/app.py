@@ -1,4 +1,5 @@
 """Book service: catalog search and book management, backed by MongoDB."""
+import hmac
 import os
 import re
 from datetime import datetime, timezone
@@ -12,6 +13,7 @@ from pymongo import MongoClient
 from werkzeug.exceptions import BadRequest, HTTPException, NotFound
 
 USER_SERVICE = os.environ.get("USER_SERVICE_URL", "http://127.0.0.1:8001")
+INTERNAL_KEY = os.environ.get("INTERNAL_KEY", "dev-internal-key")
 db = MongoClient(os.environ.get("MONGO_URL", "mongodb://127.0.0.1:27017"))["bookdb"]
 app = Flask(__name__)
 
@@ -201,6 +203,64 @@ def add_review(book_id):
               "rating": rating, "comment": comment.strip(), "created_at": datetime.now(timezone.utc)}
     db.reviews.replace_one({"book_id": _id, "user_id": g.user["user_id"]}, review, upsert=True)
     return jsonify(rating=rating, comment=review["comment"]), 201
+
+
+# ---------- internal: called only by the order service ----------
+
+def internal(fn):
+    """Service-to-service endpoints, protected by a shared key instead of a user token."""
+    @wraps(fn)
+    def wrapper(*args, **kwargs):
+        if not hmac.compare_digest(request.headers.get("X-Internal-Key", ""), INTERNAL_KEY):
+            return jsonify(error="forbidden"), 403
+        return fn(*args, **kwargs)
+    return wrapper
+
+
+def parse_items(data):
+    items = data.get("items")
+    if not isinstance(items, list) or not items:
+        raise BadRequest("items must be a non-empty list")
+    out = []
+    for it in items:
+        qty = it.get("qty") if isinstance(it, dict) else None
+        if isinstance(qty, bool) or not isinstance(qty, int) or qty < 1:
+            raise BadRequest("each item needs a book_id and a positive whole qty")
+        out.append((oid(it.get("book_id")), qty))
+    return out
+
+
+def restock(reserved):
+    for _id, qty in reserved:
+        db.books.update_one({"_id": _id}, {"$inc": {"copies": qty}})
+
+
+@app.post("/internal/reserve")
+@internal
+def reserve():
+    """Takes copies out of stock and returns the authoritative title/author/price for each item.
+    All or nothing: if any book is short, everything already taken is put back."""
+    reserved, out = [], []
+    for _id, qty in parse_items(body()):
+        # Atomic check-and-decrement, so two simultaneous orders can't oversell.
+        b = db.books.find_one_and_update({"_id": _id, "copies": {"$gte": qty}}, {"$inc": {"copies": -qty}})
+        if not b:
+            restock(reserved)
+            existing = db.books.find_one({"_id": _id})
+            if not existing:
+                raise NotFound("book not found")
+            return jsonify(error=f"only {existing['copies']} copies of '{existing['title']}' left"), 409
+        reserved.append((_id, qty))
+        out.append({"book_id": str(_id), "title": b["title"], "author": b["author"], "price": b["price"], "qty": qty})
+    return jsonify(items=out)
+
+
+@app.post("/internal/release")
+@internal
+def release():
+    """Puts copies back, for when the order service fails after reserving."""
+    restock(parse_items(body()))
+    return jsonify(ok=True)
 
 
 if __name__ == "__main__":
