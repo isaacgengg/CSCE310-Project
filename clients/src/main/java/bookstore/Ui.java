@@ -2,6 +2,7 @@ package bookstore;
 
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import javafx.application.Platform;
 import javafx.beans.property.ReadOnlyObjectWrapper;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
@@ -116,10 +117,12 @@ public final class Ui {
         Button logout = new Button("Log out");
         logout.setOnAction(e -> {
             logout.setDisable(true);
-            Api.then(Api.send("POST", Api.USERS + "/logout", null), ok -> {
+            // Back to the login screen even if the call fails: a session the server already
+            // dropped (e.g. after a database reset) or an unreachable server must not trap the user.
+            Api.send("POST", Api.USERS + "/logout", null).whenComplete((ok, err) -> Platform.runLater(() -> {
                 Api.session = null;
                 afterLogout.run();
-            }, () -> logout.setDisable(false));
+            }));
         });
         HBox bar = new HBox(10, who, spacer(), logout);
         bar.setAlignment(Pos.CENTER_LEFT);
