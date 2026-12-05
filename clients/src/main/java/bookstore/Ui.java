@@ -236,7 +236,9 @@ public final class Ui {
         grid.setPadding(new Insets(10));
         for (int i = 0; i < labelsAndFields.length; i += 2) {
             grid.add(new Label((String) labelsAndFields[i]), 0, i / 2);
-            grid.add((Node) labelsAndFields[i + 1], 1, i / 2);
+            Node field = (Node) labelsAndFields[i + 1];
+            if (field instanceof Region r) r.setPrefWidth(240);
+            grid.add(field, 1, i / 2);
         }
         return grid;
     }
