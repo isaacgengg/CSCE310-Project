@@ -100,3 +100,38 @@ With all three services running:
 ```bash
 .venv/bin/python test_flow.py
 ```
+
+### 4. Desktop apps (JavaFX)
+
+Requires JDK 21 and Maven; JavaFX itself is downloaded by Maven. With the services running:
+
+```bash
+cd clients
+mvn javafx:run@customer   # customer app
+mvn javafx:run@manager    # manager app (log in as manager / manager123)
+```
+
+**Customer app:** create an account or log in; search by title or author; select one or more books (Ctrl/Shift-click)
+and add them to the cart; place the order and see the bill; browse **My Orders**; read and write **Reviews**.
+
+**Manager app:** see all orders, filter by status, mark them **Paid** or **Pending**, and view or print any bill;
+add books or edit title, author, price and copies; run **Reports** for a date range (revenue and best sellers).
+
+Each app only accepts its own role. All network calls run in the background (`HttpClient.sendAsync`),
+so the window never freezes. Service URLs can be overridden with `USER_SERVICE_URL`, `BOOK_SERVICE_URL` and `ORDER_SERVICE_URL`.
+
+## Requirements map
+
+| Requirement | Where |
+|---|---|
+| FR1–FR3 login, session until logout, sign-up | user service, `Ui.login` |
+| FR4–FR5 search title/author, list title/author/price | book service `GET /books`, customer Search tab |
+| FR6–FR7 multi-select, one-transaction order | customer Search + Cart tabs, order service `POST /orders` |
+| FR8–FR9 detailed bill saved as HTML | order service `render_bill` / `save_bill` |
+| FR10 bill emailed | order service `email_bill` (Mailpit by default) |
+| FR11–FR14 separate manager app, orders, payment status, books | manager app, manager-only endpoints |
+| N1 < 500 ms | login ~315 ms (deliberate hashing cost), everything else < 120 ms locally |
+| N2 non-blocking UI | `Api.send` uses `sendAsync`; results applied with `Platform.runLater` |
+| N3 hashed passwords | PBKDF2-HMAC-SHA256, 310k iterations, per-user salt |
+| N4–N5 tokens, own data only, role separation | `require(...)` in each Flask service; `/orders/mine` scoped to the token |
+| Extra credit | sign-up, email, order history, reviews and ratings, sales reports, JavaFX |
