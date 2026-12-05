@@ -206,5 +206,37 @@ def bill(order_id):
     return render_bill(order), 200, {"Content-Type": "text/html; charset=utf-8"}
 
 
+# ---------- manager endpoints ----------
+
+STATUSES = ("Pending", "Paid")
+
+
+@app.get("/orders")
+@require("manager")
+def all_orders():
+    """FR12: every order in the system, optionally filtered with ?status=Pending|Paid."""
+    status = request.args.get("status")
+    if status:
+        if status not in STATUSES:
+            raise BadRequest(f"status must be one of {', '.join(STATUSES)}")
+        return jsonify(load_orders("WHERE status = %s", (status,)))
+    return jsonify(load_orders())
+
+
+@app.put("/orders/<int:order_id>/status")
+@require("manager")
+def set_status(order_id):
+    """FR13: e.g. Pending -> Paid. The saved bill is rewritten so a reprint shows the new status."""
+    status = body().get("status")
+    if status not in STATUSES:
+        raise BadRequest(f"status must be one of {', '.join(STATUSES)}")
+    with db() as conn, conn.cursor() as cur:
+        cur.execute("UPDATE orders SET status = %s WHERE id = %s", (status, order_id))
+        conn.commit()
+    order = load_order(order_id)  # 404s if the id doesn't exist
+    save_bill(order)
+    return jsonify(order)
+
+
 if __name__ == "__main__":
     app.run(host="127.0.0.1", port=int(os.environ.get("PORT", 8003)))
