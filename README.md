@@ -43,3 +43,29 @@ On first start it creates a manager account **manager / manager123**
 
 Passwords are hashed with salted PBKDF2-HMAC-SHA256 (310k iterations) from the JDK.
 Sessions live in MySQL until logout, so a token stays valid until the user logs out.
+
+### 3. Python services (book + order)
+
+```bash
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+```
+
+### Book service (Flask, port 8002)
+
+```bash
+.venv/bin/python book-service/app.py
+```
+
+Seeds 20 books into MongoDB on first start. Every endpoint needs `Authorization: Bearer <token>`.
+
+| Method | Path | Role | Purpose |
+|---|---|---|---|
+| GET | `/books?q=keyword` | any | Case-insensitive match on title **or** author; includes avg rating |
+| GET | `/books/<id>` | any | One book with its reviews |
+| POST | `/books` | manager | `{title, author, price, copies}` |
+| PUT | `/books/<id>` | manager | Any subset of those fields |
+| POST | `/books/<id>/reviews` | customer | `{rating: 1-5, comment}`; one review per customer per book |
+| POST | `/internal/reserve`, `/internal/release` | `X-Internal-Key` | Stock changes, called only by the order service |
+
+Environment: `MONGO_URL`, `USER_SERVICE_URL`, `INTERNAL_KEY` (must match the order service), `PORT`.
