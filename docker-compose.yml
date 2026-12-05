@@ -18,6 +18,13 @@ services:
     volumes:
       - mongo-data:/data/db
 
+  # Catches outgoing bill emails so they can be viewed at http://localhost:8025 (no real mail is sent).
+  mailpit:
+    image: axllent/mailpit
+    ports:
+      - "1025:1025"
+      - "8025:8025"
+
 volumes:
   mysql-data:
   mongo-data:
