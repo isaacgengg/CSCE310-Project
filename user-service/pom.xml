@@ -28,6 +28,12 @@
   <build>
     <finalName>user-service</finalName>
     <plugins>
+      <!-- Pinned: older Maven (e.g. Ubuntu's 3.8) defaults to compiler plugin 3.1, which ignores maven.compiler.release -->
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-compiler-plugin</artifactId>
+        <version>3.13.0</version>
+      </plugin>
       <!-- Bundle dependencies into one runnable jar: java -jar target/user-service.jar -->
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
