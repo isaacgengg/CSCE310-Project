@@ -29,6 +29,7 @@ import javafx.scene.layout.VBox;
 import javafx.scene.web.WebView;
 import javafx.stage.Stage;
 
+import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -112,8 +113,6 @@ public final class Ui {
     static Node header(String text, Runnable afterLogout) {
         Label who = new Label(text + "  —  signed in as " + Api.session.get("username").getAsString()
                 + " (" + Api.session.get("email").getAsString() + ")");
-        Region spacer = new Region();
-        HBox.setHgrow(spacer, Priority.ALWAYS);
         Button logout = new Button("Log out");
         logout.setOnAction(e -> {
             logout.setDisable(true);
@@ -122,7 +121,7 @@ public final class Ui {
                 afterLogout.run();
             }, () -> logout.setDisable(false));
         });
-        HBox bar = new HBox(10, who, spacer, logout);
+        HBox bar = new HBox(10, who, spacer(), logout);
         bar.setAlignment(Pos.CENTER_LEFT);
         bar.setPadding(new Insets(8, 12, 8, 12));
         bar.setStyle("-fx-background-color: #f0f0f0;");
@@ -193,16 +192,42 @@ public final class Ui {
             t.getColumns().add(col("Customer", o -> str(o, "username")));
             t.getColumns().add(col("Email", o -> str(o, "email")));
         }
-        t.getColumns().add(col("Items", o -> StreamSupport.stream(o.getAsJsonArray("items").spliterator(), false)
-                .map(JsonElement::getAsJsonObject)
+        TableColumn<JsonObject, String> items = col("Items", o -> list(o.get("items")).stream()
                 .map(i -> str(i, "title") + " ×" + num(i, "qty").intValue())
-                .collect(Collectors.joining(", "))));
+                .collect(Collectors.joining(", ")));
+        items.setPrefWidth(340);
+        t.getColumns().add(items);
         t.getColumns().add(moneyCol("Total", o -> num(o, "total")));
         t.getColumns().add(col("Status", o -> str(o, "status")));
         return t;
     }
 
     // ---------- small helpers ----------
+
+    /** Standard tab layout: optional toolbar, a growing center (usually a table), a button row, optional hint. */
+    static Parent pane(Node top, Node center, Node bottom, String hint) {
+        VBox box = new VBox(10);
+        if (top != null) box.getChildren().add(top);
+        VBox.setVgrow(center, Priority.ALWAYS);
+        box.getChildren().addAll(center, bottom);
+        if (hint != null) {
+            Label h = new Label(hint);
+            h.setStyle("-fx-text-fill: #777;");
+            box.getChildren().add(h);
+        }
+        box.setPadding(new Insets(12));
+        return box;
+    }
+
+    static Region spacer() {
+        Region r = new Region();
+        HBox.setHgrow(r, Priority.ALWAYS);
+        return r;
+    }
+
+    static List<JsonObject> list(JsonElement array) {
+        return StreamSupport.stream(array.getAsJsonArray().spliterator(), false).map(JsonElement::getAsJsonObject).toList();
+    }
 
     static GridPane form(Object... labelsAndFields) {
         GridPane grid = new GridPane();
