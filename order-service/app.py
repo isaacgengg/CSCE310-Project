@@ -4,6 +4,7 @@ import os
 import smtplib
 import threading
 from collections import defaultdict
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from email.message import EmailMessage
 from functools import wraps
@@ -29,7 +30,10 @@ app = Flask(__name__)
 
 
 def db():
+    # TIMESTAMPs are stored in UTC; show and compare them in this machine's local time (DST-aware per connection).
+    offset = datetime.now().astimezone().strftime("%z")
     return pymysql.connect(
+        init_command=f"SET time_zone = '{offset[:3]}:{offset[3:]}'",
         host=os.environ.get("MYSQL_HOST", "127.0.0.1"),
         port=int(os.environ.get("MYSQL_PORT", 3307)),
         user=os.environ.get("MYSQL_USER", "bookstore"),
@@ -272,6 +276,56 @@ def set_status(order_id):
     order = load_order(order_id)  # 404s if the id doesn't exist
     save_bill(order)
     return jsonify(order)
+
+
+# ---------- reports (extra credit) ----------
+
+def date_range():
+    """?from=YYYY-MM-DD&to=YYYY-MM-DD, both inclusive, in local time; defaults to the last 30 days."""
+    try:
+        end = date.fromisoformat(request.args.get("to") or date.today().isoformat())
+        start = date.fromisoformat(request.args.get("from") or (end - timedelta(days=29)).isoformat())
+    except ValueError:
+        raise BadRequest("dates must look like 2026-12-31")
+    if start > end:
+        raise BadRequest("'from' must not be after 'to'")
+    return start, end, end + timedelta(days=1)  # exclusive upper bound covers the whole 'to' day
+
+
+@app.get("/reports/sales")
+@require("manager")
+def sales_report():
+    """All orders in a period plus totals."""
+    start, end, before = date_range()
+    orders = load_orders("WHERE created_at >= %s AND created_at < %s", (start, before))
+    return jsonify(
+        start=start.isoformat(), end=end.isoformat(), order_count=len(orders),
+        revenue=round(sum(o["total"] for o in orders), 2),
+        paid_revenue=round(sum(o["total"] for o in orders if o["status"] == "Paid"), 2),
+        orders=orders,
+    )
+
+
+@app.get("/reports/bestsellers")
+@require("manager")
+def bestsellers():
+    """Books ranked by copies sold in a period."""
+    start, end, before = date_range()
+    limit = request.args.get("limit", "10")
+    if not limit.isdigit() or not 1 <= int(limit) <= 100:
+        raise BadRequest("limit must be 1-100")
+    with db() as conn, conn.cursor() as cur:
+        cur.execute("""
+            SELECT i.book_id, MAX(i.title) AS title, MAX(i.author) AS author,
+                   SUM(i.qty) AS copies_sold, SUM(i.qty * i.price) AS revenue
+            FROM order_items i JOIN orders o ON o.id = i.order_id
+            WHERE o.created_at >= %s AND o.created_at < %s
+            GROUP BY i.book_id ORDER BY copies_sold DESC, revenue DESC LIMIT %s""",
+            (start, before, int(limit)))
+        rows = cur.fetchall()
+    return jsonify(start=start.isoformat(), end=end.isoformat(), books=[
+        {**r, "copies_sold": int(r["copies_sold"]), "revenue": float(r["revenue"])} for r in rows
+    ])
 
 
 if __name__ == "__main__":
