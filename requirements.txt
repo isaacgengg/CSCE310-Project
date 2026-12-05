@@ -1,0 +1,5 @@
+flask==3.1.*
+pymongo==4.*
+pymysql==1.1.*
+cryptography  # needed by PyMySQL for MySQL 8's default auth
+requests==2.*
