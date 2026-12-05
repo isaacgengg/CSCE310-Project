@@ -48,6 +48,9 @@ public class Main {
         HttpServer server = HttpServer.create(new InetSocketAddress(Integer.parseInt(env("PORT", "8001"))), 0);
         route(server, "/register", "POST", Main::register);
         route(server, "/login", "POST", Main::login);
+        route(server, "/logout", "POST", Main::logout);
+        route(server, "/validate", "GET", Main::validate);
+        ensureManager();
         server.setExecutor(Executors.newFixedThreadPool(16));
         server.start();
         System.out.println("User service listening on port " + server.getAddress().getPort());
@@ -107,6 +110,55 @@ public class Main {
             out.put("role", rs.getString("role"));
             return out;
         }
+    }
+
+    /** Ends the session: the token stops working everywhere immediately. */
+    static Object logout(HttpExchange ex, JsonObject body) throws Exception {
+        String token = bearer(ex);
+        try (Connection c = db(); PreparedStatement st = c.prepareStatement("DELETE FROM sessions WHERE token = ?")) {
+            st.setString(1, token);
+            if (st.executeUpdate() == 0) throw new HttpError(401, "not logged in");
+            return Map.of("ok", true);
+        }
+    }
+
+    /** Called by clients and by the book/order services to turn a token into a user. */
+    static Object validate(HttpExchange ex, JsonObject body) throws Exception {
+        String token = bearer(ex);
+        try (Connection c = db(); PreparedStatement st = c.prepareStatement(
+                "SELECT u.id, u.username, u.email, u.role FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ?")) {
+            st.setString(1, token);
+            ResultSet rs = st.executeQuery();
+            if (!rs.next()) throw new HttpError(401, "invalid or expired session");
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("user_id", rs.getInt("id"));
+            out.put("username", rs.getString("username"));
+            out.put("email", rs.getString("email"));
+            out.put("role", rs.getString("role"));
+            return out;
+        }
+    }
+
+    /** Managers can't sign up through the API; the first one is created here from env vars. */
+    static void ensureManager() throws SQLException {
+        try (Connection c = db()) {
+            ResultSet rs = c.createStatement().executeQuery("SELECT 1 FROM users WHERE role = 'manager' LIMIT 1");
+            if (rs.next()) return;
+            String username = env("MANAGER_USERNAME", "manager");
+            PreparedStatement st = c.prepareStatement(
+                    "INSERT INTO users (username, password_hash, email, role) VALUES (?, ?, ?, 'manager')");
+            st.setString(1, username);
+            st.setString(2, hash(env("MANAGER_PASSWORD", "manager123")));
+            st.setString(3, env("MANAGER_EMAIL", "manager@bookstore.local"));
+            st.executeUpdate();
+            System.out.println("Created manager account '" + username + "'");
+        }
+    }
+
+    static String bearer(HttpExchange ex) throws HttpError {
+        String h = ex.getRequestHeaders().getFirst("Authorization");
+        if (h == null || !h.startsWith("Bearer ") || h.length() <= 7) throw new HttpError(401, "missing bearer token");
+        return h.substring(7).trim();
     }
 
     // ---------- password hashing ----------
