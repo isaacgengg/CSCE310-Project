@@ -2,6 +2,9 @@
 
 Client/server bookstore: three REST services and two JavaFX desktop clients.
 
+- **Demo video (user acceptance testing):** <https://youtu.be/y2Fr9e9QSu4>
+- **Report:** [`docs/REPORT.pdf`](docs/REPORT.pdf) (database design, REST API, screenshots, architecture and classes)
+
 | Component | Tech | Port | Storage |
 |---|---|---|---|
 | User service | Java `HttpServer` | 8001 | MySQL `userdb` |
