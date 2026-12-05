@@ -117,6 +117,52 @@ def get_book(book_id):
     return jsonify(book_json(b))
 
 
+BOOK_FIELDS = {"title": str, "author": str, "price": (int, float), "copies": int}
+
+
+def parse_book(data, partial):
+    """Validates a manager's book payload. partial=True (updates) allows a subset of fields."""
+    out = {}
+    for key, kind in BOOK_FIELDS.items():
+        if key not in data:
+            if partial:
+                continue
+            raise BadRequest(f"{key} is required")
+        value = data[key]
+        if isinstance(value, bool) or not isinstance(value, kind):
+            raise BadRequest(f"{key} has the wrong type")
+        if kind is str:
+            value = value.strip()
+            if not value or len(value) > 255:
+                raise BadRequest(f"{key} must be 1-255 characters")
+        elif value < 0:
+            raise BadRequest(f"{key} cannot be negative")
+        out[key] = round(float(value), 2) if key == "price" else value
+    if not out:
+        raise BadRequest("nothing to update")
+    return out
+
+
+@app.post("/books")
+@require("manager")
+def add_book():
+    """FR14: add a new title."""
+    book = parse_book(body(), partial=False)
+    book["_id"] = db.books.insert_one(book).inserted_id
+    return jsonify(book_json(book)), 201
+
+
+@app.put("/books/<book_id>")
+@require("manager")
+def update_book(book_id):
+    """FR14: update any of title, author, price, copies."""
+    changes = parse_book(body(), partial=True)
+    b = db.books.find_one_and_update({"_id": oid(book_id)}, {"$set": changes}, return_document=True)
+    if not b:
+        raise NotFound("book not found")
+    return jsonify(book_json(b))
+
+
 if __name__ == "__main__":
     seed()
     app.run(host="127.0.0.1", port=int(os.environ.get("PORT", 8002)))
